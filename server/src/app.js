@@ -2,13 +2,6 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
-const { clerkMiddleware } = require('@clerk/express');
-
-const requestLogger = require('./middleware/requestLogger');
-const errorHandler = require('./middleware/errorHandler');
-const noteRoutes = require('./routes/noteRoutes');
-const userRoutes = require('./routes/userRoutes');
-const folderRoutes = require('./routes/folderRoutes');
 
 const app = express();
 
@@ -33,13 +26,7 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
-// Pino HTTP request logger
-app.use(requestLogger);
-
-// Mount Clerk middleware to inspect session tokens
-app.use(clerkMiddleware());
-
-// Body parsers (Routes configure body parser if needed, but we can do a fallback standard JSON parsing globally)
+// Body parsers
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -48,19 +35,20 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'UP', timestamp: new Date() });
 });
 
-// Mount Routes
-app.use('/api/v1', userRoutes);
-app.use('/api/v1/notes', noteRoutes);
-app.use('/api/v1/folders', folderRoutes);
-
 // Catch-all 404 handler
 app.use((req, res, next) => {
   const error = new Error(`Not Found - ${req.originalUrl}`);
-  error.statusCode = 404;
-  next(error);
+  res.status(404).json({ error: error.message });
 });
 
-// Global Exception Handler Middleware
-app.use(errorHandler);
+// Inline Global Exception Handler Middleware for Week 1
+app.use((err, req, res, next) => {
+  const statusCode = err.statusCode || 500;
+  res.status(statusCode).json({
+    status: 'error',
+    statusCode,
+    message: err.message || 'Internal Server Error'
+  });
+});
 
 module.exports = app;
