@@ -1,44 +1,57 @@
-const express = require('express');
-const cors = require('cors');
-const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+require('dotenv').config();
+const http = require('http');
+const { Server } = require('socket.io');
+const app = require('./src/app');
+const { sequelize } = require('./src/models');
+const logger = require('./src/config/logger');
 
-const app = express();
+const PORT = process.env.PORT || 5000;
 
-app.set('trust proxy', 1);
-app.use(helmet());
-app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:5173',
-  credentials: true,
-}));
-
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 1000,
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-app.use(limiter);
-
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'UP', timestamp: new Date() });
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE']
+  }
 });
 
-app.use((req, res, next) => {
-  const error = new Error(`Not Found - ${req.originalUrl}`);
-  res.status(404).json({ error: error.message });
-});
+// Attach Socket.IO to App
+app.set('io', io);
 
-app.use((err, req, res, next) => {
-  const statusCode = err.statusCode || 500;
-  res.status(statusCode).json({
-    status: 'error',
-    statusCode,
-    message: err.message || 'Internal Server Error'
+// Handle Socket connections with Clerk Auth
+io.on('connection', (socket) => {
+  const userId = socket.handshake.auth?.userId;
+  if (userId) {
+    socket.join(`user_${userId}`);
+    logger.info(`Socket connected and joined user_${userId}`);
+  } else {
+    logger.info('Socket connected without userId');
+  }
+
+  socket.on('disconnect', () => {
+    logger.info('Socket disconnected');
   });
 });
 
-module.exports = app;
+// Sync database and start listening
+const startServer = async () => {
+  try {
+    logger.info('Connecting to MySQL database...');
+    await sequelize.authenticate();
+    logger.info('Database connection established successfully.');
+    
+    if (process.env.NODE_ENV !== 'production') {
+      await sequelize.sync({ alter: true });
+      logger.info('Database models synced.');
+    }
+
+    httpServer.listen(PORT, () => {
+      logger.info(`Server with Socket.IO is running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+    });
+  } catch (error) {
+    logger.fatal(error, 'Failed to start server');
+    process.exit(1);
+  }
+};
+
+startServer();
